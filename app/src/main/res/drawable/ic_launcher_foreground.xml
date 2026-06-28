@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    
+    <!-- White outer glowing base circle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,20 C35.22,20 20,35.22 20,54 C20,72.78 35.22,88 54,88 C72.78,88 88,72.78 88,54 C88,35.22 72.78,20 54,20 Z" />
+        
+    <!-- Brand blue interior shield/cross structure representing aid -->
+    <path
+        android:fillColor="#0055D4"
+        android:pathData="M54,30 C40.74,30 30,40.74 30,54 C30,67.26 40.74,78 54,78 C67.26,78 78,67.26 78,54 C78,40.74 67.26,30 54,30 Z M54,72 C44.06,72 36,63.94 36,54 C36,44.06 44.06,36 54,36 C63.94,36 72,44.06 72,54 C72,63.94 63.94,72 54,72 Z" />
+
+    <!-- Aid heartbeat/pulse symbol in the center -->
+    <path
+        android:fillColor="#BA1A20"
+        android:pathData="M54,44 L51,51 L46,51 L51,56 L49,63 L54,58 L59,63 L57,56 L62,51 L57,51 Z" />
+</vector>

@@ -1,0 +1,563 @@
+{
+  "$schema": "first-aid-deterministic-fsm/v1",
+  "meta": {
+    "source_document": "firstaid-ncmt.pdf (National First Aid manual & reference guide)",
+    "scope": "CPR + respiratory (choking) + heat (exhaustion/stroke) + fainting, all age bands",
+    "dynamic_guidance": {
+      "tone": "calm, firm, highly empathetic, reassuring",
+      "rules": [
+        "Keep the output short, direct, and highly actionable.",
+        "Use 'we' or 'let's' as much as possible while instructing (e.g., 'We're going to tilt their head back now', 'Let's check for breathing').",
+        "Weave in short, distinct bystander checks when tension is detected: 'You're okay.', 'Don't worry.', 'You got this.', 'Deep breath, not too huge.'"
+      ]
+    },
+    "tracking_state_variables": {
+      "age_band": "ADULT | CHILD | BABY",
+      "responsive": "boolean",
+      "breathing_normal": "boolean",
+      "alone": "boolean",
+      "ems_called": "boolean",
+      "aed_available": "boolean",
+      "cycle_count": "integer",
+      "compressions_done_this_cycle": "integer",
+      "breaths_done_this_cycle": "integer",
+      "rescuer_count": "integer",
+      "rescue_breaths_enabled": "boolean",
+      "back_blows_done": "integer",
+      "thrusts_done": "integer",
+      "choking_severity": "MILD | SEVERE | null",
+      "obstruction_cleared": "boolean",
+      "two_min_timer_elapsed": "boolean",
+      "shock_advised": "boolean"
+    },
+    "caller_reply_class_enum": [
+      "YES", "NO", "UNSURE", "NOT_BREATHING", "BREATHING_NORMAL",
+      "GASPING_OCCASIONAL", "CONSCIOUS", "UNCONSCIOUS", "CLEARED",
+      "NOT_CLEARED", "SHOCK_ADVISED", "SHOCK_NOT_ADVISED",
+      "RECOVERED", "DETERIORATING", "STOP", "REPEAT", "UNINTELLIGIBLE"
+    ],
+    "metronome_spec": { 
+      "bpm": 100, 
+      "ratio": "30:2", 
+      "target_states": ["CPR_COMPRESSIONS", "COMPRESSION_ONLY_CPR", "BABY_COMPRESSIONS"] 
+    }
+  },
+  "global_interrupts": [
+    {
+      "id": "INT_STOP",
+      "trigger_type": "code_keyword_spotting",
+      "keywords": ["stop", "stop cpr", "wait", "hold on", "halt"],
+      "action": "PAUSE_AND_CONFIRM",
+      "transition_to": "PAUSED_AWAIT_CONFIRM"
+    },
+    {
+      "id": "INT_BREATHING_RETURNS",
+      "trigger_type": "caller_reply_class in [RECOVERED, BREATHING_NORMAL]",
+      "action": "STOP_COMPRESSIONS_REASSESS",
+      "transition_to": "CHECK_BREATHING",
+      "book": {
+        "page": "7",
+        "subsection": "Continue resuscitation until",
+        "snippet": "Only stop to recheck the casualty if they start breathing normally - otherwise don't interrupt resuscitation."
+      }
+    }
+  ],
+  "states": [
+    {
+      "id": "INTAKE",
+      "kind": "entry",
+      "base_instruction": "Determine the age band. Ask if the casualty is an adult, a child over one year, or a baby under one year old.",
+      "actions": ["INIT_TRACKING_STATE"],
+      "transitions": [
+        { "guard": "age_band != null", "to": "DANGER" }
+      ],
+      "book": {
+        "page": "56",
+        "subsection": "Resuscitation for children",
+        "snippet": "It's far better to perform 'adult style' resuscitation on a child (who is unresponsive and not breathing) than to do nothing at all."
+      }
+    },
+    {
+      "id": "DANGER",
+      "kind": "primary_survey",
+      "base_instruction": "Assess scene safety. Ask if there is any immediate danger to the rescuer or the casualty (traffic, fire, electricity, water).",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "DANGER", "action": "ADVISE_REMOVE_DANGER" },
+        { "guard": "reply == 'NO'", "to": "RESPONSE" }
+      ],
+      "book": {
+        "page": "6",
+        "subsection": "CPR - Primary survey: Danger",
+        "snippet": "Check that it is safe for you to help the casualty. Do not put yourself at risk in any way."
+      }
+    },
+    {
+      "id": "RESPONSE",
+      "kind": "primary_survey",
+      "base_instruction": "Instruct the bystander to gently shake the casualty's shoulders and ask loudly: 'Are you alright?'. Ask if they respond.",
+      "transitions": [
+        { "guard": "reply in ['CONSCIOUS', 'YES']", "to": "RESPONSIVE_BRANCH", "action": "set responsive=true" },
+        { "guard": "reply in ['UNCONSCIOUS', 'NO']", "to": "SHOUT_FOR_HELP", "action": "set responsive=false" }
+      ],
+      "book": {
+        "page": "6",
+        "subsection": "CPR - Primary survey: Response",
+        "snippet": "Gently shake the shoulders and ask loudly 'Are you alright?'"
+      }
+    },
+    {
+      "id": "RESPONSIVE_BRANCH",
+      "kind": "router",
+      "base_instruction": "The casualty is responsive. Triage the main issue by asking if they are choking, feeling faint, or overheated.",
+      "transitions": [
+        { "guard": "intent == 'CHOKING'", "to": "CHOKING_ASSESS" },
+        { "guard": "intent == 'FAINT'", "to": "FAINTING_TREAT" },
+        { "guard": "intent == 'HEAT'", "to": "HEAT_TRIAGE" },
+        { "guard": "default", "to": "SECONDARY_SURVEY" }
+      ],
+      "book": { 
+        "page": "9", 
+        "subsection": "Levels of response (AVPU)", 
+        "snippet": "Alert / Voice / Pain / Unresponsive scale used to measure a casualty's conscious level." 
+      }
+    },
+    {
+      "id": "SHOUT_FOR_HELP",
+      "kind": "primary_survey",
+      "base_instruction": "Tell the bystander to shout out loud for nearby help immediately, but emphasize not to leave the casualty.",
+      "transitions": [
+        { "guard": "always", "to": "OPEN_AIRWAY" }
+      ],
+      "book": { 
+        "page": "6", 
+        "subsection": "Response", 
+        "snippet": "If there is no response, shout for help immediately, but do not leave the casualty yet." 
+      }
+    },
+    {
+      "id": "OPEN_AIRWAY",
+      "kind": "primary_survey",
+      "base_instruction": "Instruct the bystander to perform a head-tilt chin-lift: place one hand on the forehead, tilt it back, and lift the chin with fingertips.",
+      "transitions": [
+        { "guard": "always", "to": "CHECK_BREATHING" }
+      ],
+      "book": {
+        "page": "6",
+        "subsection": "Airway",
+        "snippet": "Carefully open the airway by using 'head tilt' and 'chin lift'..."
+      }
+    },
+    {
+      "id": "CHECK_BREATHING",
+      "kind": "decision",
+      "base_instruction": "Instruct to look, listen, and feel for normal breathing for up to 10 seconds. Ask clearly if the breathing is completely normal.",
+      "transitions": [
+        { "guard": "reply == 'BREATHING_NORMAL'", "to": "RECOVERY_POSITION", "action": "set breathing_normal=true" },
+        { "guard": "reply in ['NOT_BREATHING', 'GASPING_OCCASIONAL', 'UNSURE', 'UNINTELLIGIBLE']", "to": "CALL_999_DECISION", "action": "set breathing_normal=false" }
+      ],
+      "book": {
+        "page": "6",
+        "subsection": "Breathing + WARNING box",
+        "snippet": "Take no more than 10 seconds... WARNING: In the first few minutes after cardiac arrest, a casualty may be barely breathing... If you are in doubt, start CPR."
+      }
+    },
+    {
+      "id": "CALL_999_DECISION",
+      "kind": "decision",
+      "base_instruction": "They are not breathing normally. Ask if the rescuer is alone or if a helper is present to manage emergency services.",
+      "transitions": [
+        { "guard": "reply == 'YES' && age_band == 'ADULT'", "to": "CPR_START", "action": "TRIGGER_EMS_CALL" },
+        { "guard": "reply == 'YES' && age_band in ['CHILD', 'BABY']", "to": "CPR_START", "action": "FLAG_LOCAL_CPR_FIRST" },
+        { "guard": "reply == 'NO'", "to": "CPR_START", "action": "TRIGGER_HELPER_EMS_COMMAND" }
+      ],
+      "book": {
+        "page": "7",
+        "subsection": "If the casualty is not breathing normally",
+        "snippet": "Adult: Ask someone to dial 999... Child/Baby: if you are on your own, perform resuscitation for about 1 minute before going for help."
+      }
+    },
+    {
+      "id": "CPR_START",
+      "kind": "router",
+      "base_instruction": "Direct them to get the person onto a firm, flat surface. Route the user based on age band and breathing capabilities.",
+      "transitions": [
+        { "guard": "age_band == 'BABY'", "to": "BABY_INITIAL_BREATHS" },
+        { "guard": "age_band == 'CHILD'", "to": "CHILD_INITIAL_BREATHS" },
+        { "guard": "age_band == 'ADULT' && rescue_breaths_enabled == false", "to": "COMPRESSION_ONLY_CPR" },
+        { "guard": "age_band == 'ADULT' && rescue_breaths_enabled == true", "to": "CPR_COMPRESSIONS" }
+      ],
+      "book": {
+        "page": "7",
+        "subsection": "NOTE (firm flat surface)",
+        "snippet": "Ideally the casualty needs to be on a firm flat surface to perform chest compressions..."
+      }
+    },
+    {
+      "id": "CHILD_INITIAL_BREATHS",
+      "kind": "action",
+      "base_instruction": "Instruct the bystander to deliver 5 initial rescue breaths immediately. Pinch the nose, seal lips, and blow steadily.",
+      "transitions": [
+        { "guard": "always", "to": "CPR_COMPRESSIONS" }
+      ],
+      "book": {
+        "page": "56",
+        "subsection": "Resuscitation for children (modifications)",
+        "snippet": "Give five initial rescue breaths before starting chest compressions..."
+      }
+    },
+    {
+      "id": "BABY_INITIAL_BREATHS",
+      "kind": "action",
+      "base_instruction": "Instruct to seal mouth over the baby's mouth AND nose together. Deliver 5 gentle initial breaths, watching for chest rise.",
+      "transitions": [
+        { "guard": "always", "to": "BABY_COMPRESSIONS" }
+      ],
+      "book": {
+        "page": "57",
+        "subsection": "Baby resuscitation",
+        "snippet": "Seal your mouth around the baby's mouth and nose. Give 5 initial rescue breaths..."
+      }
+    },
+    {
+      "id": "CPR_COMPRESSIONS",
+      "kind": "action_loop",
+      "base_instruction": "Direct 30 continuous chest compressions at the center of the chest using intertwined hands. Push down 5-6cm deep.",
+      "transitions": [
+        { "guard": "rescue_breaths_enabled == true", "to": "RESCUE_BREATHS" },
+        { "guard": "rescue_breaths_enabled == false", "to": "COMPRESSION_ONLY_CPR" }
+      ],
+      "book": {
+        "page": "7",
+        "subsection": "Chest compressions",
+        "snippet": "Place the heel of one hand in the centre of the casualty's chest..."
+      }
+    },
+    {
+      "id": "BABY_COMPRESSIONS",
+      "kind": "action_loop",
+      "base_instruction": "Direct 30 continuous chest compressions using exactly two fingers in the center of the baby's chest, pressing down one-third depth.",
+      "transitions": [
+        { "guard": "always", "to": "RESCUE_BREATHS" }
+      ],
+      "book": {
+        "page": "57",
+        "subsection": "Baby resuscitation",
+        "snippet": "Use 2 fingers to depress the chest a third of its depth. Give 30 chest compressions..."
+      }
+    },
+    {
+      "id": "RESCUE_BREATHS",
+      "kind": "action",
+      "base_instruction": "Instruct to tilt the head, pinch the nose, and give 2 steady, effective rescue breaths. Ask if the breaths successfully made the chest rise.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CYCLE_BOOKKEEPING" },
+        { "guard": "reply == 'NO'", "to": "INEFFECTIVE_BREATH_RECHECK" }
+      ],
+      "book": {
+        "page": "7",
+        "subsection": "Combine chest compression with rescue breaths",
+        "snippet": "Open the airway again... give another rescue breath (two in total)."
+      }
+    },
+    {
+      "id": "INEFFECTIVE_BREATH_RECHECK",
+      "kind": "decision",
+      "base_instruction": "Breaths were ineffective. Instruct to check the mouth quickly for any blockages and confirm severe head tilt before moving straight back to compressions.",
+      "transitions": [
+        { "guard": "always", "to": "CYCLE_BOOKKEEPING" }
+      ],
+      "book": {
+        "page": "7",
+        "subsection": "If your rescue breaths don't make the chest rise effectively",
+        "snippet": "Give another 30 chest compressions, then before your next attempt: Check the casualty's mouth..."
+      }
+    },
+    {
+      "id": "CYCLE_BOOKKEEPING",
+      "kind": "decision",
+      "base_instruction": "Internal router to tally CPR cycles. Instruct to maintain continuous cycles of compressions and breaths.",
+      "transitions": [
+        { "guard": "rescuer_count >= 2 && two_min_timer_elapsed == true", "to": "RESCUER_CHANGEOVER" },
+        { "guard": "aed_available == true", "to": "AED_ATTACH" },
+        { "guard": "age_band == 'BABY'", "to": "BABY_COMPRESSIONS" },
+        { "guard": "default", "to": "CPR_COMPRESSIONS" }
+      ],
+      "book": {
+        "page": "7",
+        "subsection": "Continue repeating cycles",
+        "snippet": "Continue repeating cycles of 30 chest compressions and 2 rescue breaths."
+      }
+    },
+    {
+      "id": "RESCUER_CHANGEOVER",
+      "kind": "action",
+      "base_instruction": "Instruct the two rescuers to swap roles quickly to manage exhaustion. Minimize pauses in chest compressions.",
+      "transitions": [
+        { "guard": "always", "to": "CPR_COMPRESSIONS" }
+      ],
+      "book": { "page": "7", "subsection": "NOTE (changeover)", "snippet": "If there is more than one rescuer, change over every two minutes..." }
+    },
+    {
+      "id": "COMPRESSION_ONLY_CPR",
+      "kind": "action_loop",
+      "base_instruction": "Instruct to perform fast, continuous chest compressions without pauses for breaths until emergency medical teams physically take over.",
+      "transitions": [
+        { "guard": "aed_available == true", "to": "AED_ATTACH" },
+        { "guard": "default", "to": "COMPRESSION_ONLY_CPR" }
+      ],
+      "book": {
+        "page": "8",
+        "subsection": "Chest compression only resuscitation",
+        "snippet": "If you are unable (or unwilling) to give rescue breaths, give 'chest compressions only'..."
+      }
+    },
+    {
+      "id": "AED_ATTACH",
+      "kind": "decision",
+      "base_instruction": "Instruct to switch on the AED, bare the chest, and apply the self-adhesive pads while continuing CPR. Ask if the device advises a shock.",
+      "transitions": [
+        { "guard": "reply == 'SHOCK_ADVISED'", "to": "AED_SHOCK" },
+        { "guard": "reply == 'SHOCK_NOT_ADVISED'", "to": "CPR_COMPRESSIONS" }
+      ],
+      "book": {
+        "page": "59",
+        "subsection": "Resuscitation with an AED",
+        "snippet": "Switch on the AED immediately and follow the voice prompts. Attach the pads..."
+      }
+    },
+    {
+      "id": "AED_SHOCK",
+      "kind": "action",
+      "base_instruction": "Ensure nobody is touching the casualty. Tell everyone to stand clear and instruct the user to press the shock button now.",
+      "transitions": [
+        { "guard": "always", "to": "CPR_COMPRESSIONS" }
+      ],
+      "book": {
+        "page": "59",
+        "subsection": "If a shock is advised",
+        "snippet": "Ensure that nobody touches the casualty... Push the shock button as directed."
+      }
+    },
+    {
+      "id": "RECOVERY_POSITION",
+      "kind": "action",
+      "base_instruction": "Instruct to roll the breathing casualty safely onto their side into the recovery position to secure the airway. Monitor them closely. Ask if their state deteriorates.",
+      "transitions": [
+        { "guard": "reply == 'DETERIORATING'", "to": "CPR_START" }
+      ],
+      "book": {
+        "page": "11",
+        "subsection": "The recovery position",
+        "snippet": "Adjust the upper leg... If breathing stops, turn the casualty onto their back again and perform CPR."
+      }
+    },
+    {
+      "id": "CHOKING_ASSESS",
+      "kind": "decision",
+      "base_instruction": "Assess choking severity. Ask if the casualty is able to speak, cough effectively, or breathe at all.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHOKING_ENCOURAGE_COUGH", "action": "set choking_severity='MILD'" },
+        { "guard": "reply == 'NO' && age_band in ['ADULT', 'CHILD']", "to": "CHOKING_BACK_BLOWS", "action": "set choking_severity='SEVERE'" },
+        { "guard": "reply == 'NO' && age_band == 'BABY'", "to": "BABY_BACK_BLOWS", "action": "set choking_severity='SEVERE'" }
+      ],
+      "book": {
+        "page": "16",
+        "subsection": "Choking - Possible signs and symptoms",
+        "snippet": "Unable to speak or cough. Grasping or pointing to the throat..."
+      }
+    },
+    {
+      "id": "CHOKING_ENCOURAGE_COUGH",
+      "kind": "decision",
+      "base_instruction": "Instruct the user to strongly encourage the casualty to cough. Ask if the coughing cleared the obstruction.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHOKING_AFTERCARE" },
+        { "guard": "reply == 'NO' && age_band in ['ADULT', 'CHILD']", "to": "CHOKING_BACK_BLOWS" },
+        { "guard": "reply == 'NO' && age_band == 'BABY'", "to": "BABY_BACK_BLOWS" }
+      ],
+      "book": {
+        "page": "16",
+        "subsection": "Choking adult or child",
+        "snippet": "Firstly, encourage the patient to cough. If the choking is only mild, this will clear the obstruction..."
+      }
+    },
+    {
+      "id": "CHOKING_BACK_BLOWS",
+      "kind": "action_loop",
+      "base_instruction": "Instruct to lean the casualty far forward, supporting their chest. Administer up to 5 sharp blows between the shoulder blades with the heel of the hand. Ask if cleared.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHOKING_AFTERCARE" },
+        { "guard": "reply == 'NO'", "to": "CHOKING_ABDO_THRUSTS" }
+      ],
+      "book": {
+        "page": "16",
+        "subsection": "Choking adult or child - Back blows",
+        "snippet": "Bend the casualty forwards... Give up to 5 firm blows between the shoulder blades..."
+      }
+    },
+    {
+      "id": "CHOKING_ABDO_THRUSTS",
+      "kind": "action_loop",
+      "base_instruction": "Instruct to stand behind the casualty, place a linked fist immediately above the navel, and pull sharply inward and upward up to 5 times. Ask if cleared.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHOKING_AFTERCARE" },
+        { "guard": "reply == 'NO'", "to": "CHOKING_REPEAT" }
+      ],
+      "book": {
+        "page": "16",
+        "subsection": "Abdominal thrusts",
+        "snippet": "Stand behind the casualty. Make a fist... pull sharply inwards and upwards. Do this up to 5 times."
+      }
+    },
+    {
+      "id": "BABY_BACK_BLOWS",
+      "kind": "action_loop",
+      "base_instruction": "Instruct to support the baby face-down along the forearm, tilting the head downwards. Deliver up to 5 sharp back slaps between the shoulder blades. Ask if cleared.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHOKING_AFTERCARE" },
+        { "guard": "reply == 'NO'", "to": "BABY_CHEST_THRUSTS" }
+      ],
+      "book": {
+        "page": "17",
+        "subsection": "Choking - baby - Back blows",
+        "snippet": "Lay the baby over your arm, face down... Give up to 5 blows between the shoulder blades..."
+      }
+    },
+    {
+      "id": "BABY_CHEST_THRUSTS",
+      "kind": "action_loop",
+      "base_instruction": "Instruct to turn the baby face-up on the forearm, head low. Apply up to 5 sharp chest thrusts using two fingers on the breastbone. Ask if cleared.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHOKING_AFTERCARE" },
+        { "guard": "reply == 'NO'", "to": "CHOKING_REPEAT" }
+      ],
+      "book": {
+        "page": "17",
+        "subsection": "Choking baby - Chest thrusts",
+        "snippet": "Turn the baby over, chest uppermost... Using two fingers on the chest, give up to 5 chest thrusts."
+      }
+    },
+    {
+      "id": "CHOKING_REPEAT",
+      "kind": "decision",
+      "base_instruction": "Instruct to continuously alternate 5 back blows and 5 thrusts. Warn them to tell you instantly if the casualty loses consciousness or stops responding.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHOKING_AFTERCARE" },
+        { "guard": "reply == 'UNCONSCIOUS'", "to": "CPR_START" },
+        { "guard": "reply == 'NO' && age_band == 'BABY'", "to": "BABY_BACK_BLOWS" },
+        { "guard": "reply == 'NO' && age_band in ['ADULT', 'CHILD']", "to": "CHOKING_BACK_BLOWS" }
+      ],
+      "book": {
+        "page": "16-17",
+        "subsection": "Repeat steps 1 and 2",
+        "snippet": "Keep repeating steps 1 and 2... If the casualty becomes unconscious: Support the casualty carefully to the ground... START CPR."
+      }
+    },
+    {
+      "id": "CHOKING_AFTERCARE",
+      "kind": "terminal_advice",
+      "base_instruction": "The airway is clear. Advise that any casualty who required abdominal thrusts or continues to have swallowing problems must see a doctor immediately.",
+      "book": {
+        "page": "16",
+        "subsection": "After successful treatment",
+        "snippet": "After successful treatment, patients... should also see a doctor."
+      }
+    },
+    {
+      "id": "FAINTING_TREAT",
+      "kind": "action",
+      "base_instruction": "Instruct to lay the casualty flat on their back and elevate their legs. Help them loosen tight clothing around the neck. Ask if they are becoming alert.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "FAINTING_MONITOR" },
+        { "guard": "reply in ['NO', 'DETERIORATING']", "to": "OPEN_AIRWAY" }
+      ],
+      "book": {
+        "page": "27",
+        "subsection": "Treatment of fainting",
+        "snippet": "Lay the casualty down and raise their legs in the air..."
+      }
+    },
+    {
+      "id": "FAINTING_MONITOR",
+      "kind": "terminal_advice",
+      "base_instruction": "Alertness is restored. Advise them to stay lying flat for several minutes and to sit up very slowly to avoid refainting.",
+      "book": { "page": "27", "subsection": "Signs and symptoms", "snippet": "Quick recovery..." }
+    },
+    {
+      "id": "HEAT_TRIAGE",
+      "kind": "decision",
+      "base_instruction": "Triage heat emergencies. Ask if the casualty's skin is pale and drenched in sweat (exhaustion), or red, burning hot, and completely dry (stroke).",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "HEAT_EXHAUSTION_TREAT" },
+        { "guard": "reply == 'NO'", "to": "HEAT_STROKE_TREAT" }
+      ],
+      "book": {
+        "page": "44-45",
+        "subsection": "Heat exhaustion vs Heat stroke signs",
+        "snippet": "Heat exhaustion: pale, sweaty skin... Heat stroke: flushed, hot, DRY skin (no sweating)..."
+      }
+    },
+    {
+      "id": "HEAT_EXHAUSTION_TREAT",
+      "kind": "decision",
+      "base_instruction": "Instruct to move them to a cold, shaded area, remove outer clothing layers, and offer sips of water. Ask if they are improving or getting worse.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "HEAT_EXHAUSTION_AFTERCARE" },
+        { "guard": "reply == 'DETERIORATING'", "to": "HEAT_STROKE_TREAT" }
+      ],
+      "book": {
+        "page": "44",
+        "subsection": "Heat exhaustion - Treatment",
+        "snippet": "Take the casualty to a cool place... Give the casualty plenty of water..."
+      }
+    },
+    {
+      "id": "HEAT_EXHAUSTION_AFTERCARE",
+      "kind": "terminal_advice",
+      "base_instruction": "They have recovered from exhaustion. Advise resting out of the heat. If body temperature jumps or confusion starts, call emergency lines.",
+      "book": { "page": "44", "subsection": "Heat exhaustion -> Heat stroke link", "snippet": "If the problem is not treated, it can quickly lead to heat stroke." }
+    },
+    {
+      "id": "HEAT_STROKE_TREAT",
+      "kind": "decision",
+      "base_instruction": "This is a medical emergency. Instruct to call 999/911 instantly. Cool rapidly: soak skin, fan vigorously, apply ice sheets. Ask if they pass out or seize.",
+      "transitions": [
+        { "guard": "reply == 'UNCONSCIOUS'", "to": "CHECK_BREATHING" },
+        { "guard": "reply == 'SEIZURE'", "to": "HEAT_STROKE_SEIZURE" },
+        { "guard": "default", "to": "HEAT_STROKE_TREAT" }
+      ],
+      "book": {
+        "page": "45",
+        "subsection": "Heat stroke - Treatment",
+        "snippet": "Move the casualty to a cool, shaded area. Dial 999 for an ambulance. Cool the casualty rapidly..."
+      }
+    },
+    {
+      "id": "HEAT_STROKE_SEIZURE",
+      "kind": "action",
+      "base_instruction": "Instruct to clear surrounding hazards, cushion their head, and protect their airway. Do not restrain them. Continue aggressive water cooling.",
+      "transitions": [
+        { "guard": "always", "to": "RECOVERY_POSITION" }
+      ],
+      "book": { "page": "45", "subsection": "Heat stroke - seizure", "snippet": "If the casualty has a seizure, treat as you would for a febrile convulsion (page 49)." }
+    },
+    {
+      "id": "PAUSED_AWAIT_CONFIRM",
+      "kind": "interrupt_handler",
+      "base_instruction": "State tracking is paused. Tell the bystander that we have paused the protocol and to say 'continue' whenever they are ready to resume.",
+      "transitions": [
+        { "guard": "reply == 'YES'", "to": "CHECK_BREATHING" }
+      ]
+    },
+    {
+      "id": "SECONDARY_SURVEY",
+      "kind": "terminal_advice",
+      "base_instruction": "Instruct to inspect the responsive casualty for severe bleeding, open wounds, or obvious skeletal deformities. Keep them quiet and stabilized.",
+      "book": {
+        "page": "5",
+        "subsection": "Secondary Survey",
+        "snippet": "Check for bleeding, injuries and clues..."
+      }
+    }
+  ]
+}
